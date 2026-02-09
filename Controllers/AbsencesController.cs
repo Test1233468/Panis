@@ -6,6 +6,7 @@ using Panis.Models;
 using Panis.Services;
 using System;
 using System.Collections.Generic;
+using System.Data.Entity;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Web;
@@ -55,7 +56,37 @@ namespace Panis.Controllers
             // if not then new absence is being created
             ApplicationUser currentUser = await _dbUser.GetCurrentUser();
             var status = "none";
+            var message = string.Empty;
             try { 
+                if (e == null)
+                {
+                    return new JsonResult { Data = new { status = "error", message = "Invalid absence request." } };
+                }
+
+                if (e.AbsenceTypeID == null || e.AbsenceTypeID == 0)
+                {
+                    return new JsonResult { Data = new { status = "error", message = "Absence type is required." } };
+                }
+
+                if (e.Start == default(DateTime))
+                {
+                    return new JsonResult { Data = new { status = "error", message = "Start date is required." } };
+                }
+
+                var startDate = e.Start.Date;
+                var endDate = e.End == default(DateTime) ? startDate : e.End.Date;
+                if (endDate < startDate)
+                {
+                    return new JsonResult { Data = new { status = "error", message = "End date must be on or after the start date." } };
+                }
+
+                if (HasOverlap(currentUser.EmployeeID, startDate, endDate, e.AbsenceID > 0 ? (int?)e.AbsenceID : null))
+                {
+                    return new JsonResult { Data = new { status = "overlap", message = "This absence overlaps with an existing request. Please choose different dates." } };
+                }
+
+                e.Start = startDate;
+                e.End = endDate;
                 if (e.AbsenceID > 0) {
                     _dbAbsence.Update(await _dbAbsence.UpdateMapDataAsync(e,currentUser.EmployeeID));
                      await _dbAbsence.SaveChangesAsync();
@@ -72,13 +103,21 @@ namespace Panis.Controllers
                         notify.Message = $"{absenceToSave.Employee.FullName} is requesting absence {absenceType.Name.ToLower()} for period from {absenceToSave.Start.ToString("MMMM dd, yyyy")} to {absenceToSave.End.ToString("MMMM dd, yyyy")} {absenceToSave.EmployeeID} ";
                         if (absenceToSave.Employee.TeamLeadID > 0 && !absenceToSave.Employee.IsTeamLead)
                         {
-                            notify.EmployeeID = _dbTeamLeads.GetById(absenceToSave.Employee.TeamLeadID).EmployeeID;
+                            var teamLeadEmployeeId = _dbTeamLeads.GetById(absenceToSave.Employee.TeamLeadID).EmployeeID;
+                            notify.EmployeeID = teamLeadEmployeeId;
+                            var teamLeadUser = db.Users.SingleOrDefault(x => x.EmployeeID == teamLeadEmployeeId);
+                            if (teamLeadUser != null)
+                            {
+                                teamLeadUser.CountNotifications = (teamLeadUser.CountNotifications ?? 0) + 1;
+                                teamLeadUser.ReadNotifications = false;
+                            }
                         }
                         await _dbUser.UpdateAllWithIncrementedNotification(WorkPosition.HR,1);
                         status = "save";
                         _dbNotify.Add(notify);
                         await _dbAbsence.SaveChangesAsync();
                         await _dbNotify.SaveChangesAsync(); 
+                        await db.SaveChangesAsync();
                         dbContextTransaction.Commit();
                     }
                    
@@ -88,8 +127,20 @@ namespace Panis.Controllers
             {
                 throw exception;
             }
-            return new JsonResult { Data = new { status } };
+            return new JsonResult { Data = new { status, message } };
            
+        }
+
+        private bool HasOverlap(int employeeId, DateTime startDate, DateTime endDate, int? excludeAbsenceId)
+        {
+            var start = startDate.Date;
+            var end = endDate.Date;
+            var query = db.Absences.Where(x => x.EmployeeID == employeeId);
+            if (excludeAbsenceId.HasValue)
+            {
+                query = query.Where(x => x.AbsenceID != excludeAbsenceId.Value);
+            }
+            return query.Any(x => DbFunctions.TruncateTime(x.Start) <= end && DbFunctions.TruncateTime(x.End) >= start);
         }
 
         [HttpPost]

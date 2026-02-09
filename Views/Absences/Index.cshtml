@@ -37,6 +37,7 @@
                     <div class="modal-body">
 
                         <button type="button" class="close" data-dismiss="modal">&times;</button>
+                        <div id="absenceValidation" class="alert alert-danger" style="display:none;"></div>
 
                         <form>
                             <input type="hidden" id="hdEventID" value="0" />
@@ -249,14 +250,32 @@
                     $('#description').val(selectedEvent.description);
 
                 }
+                clearValidation();
                 $('#myModal').modal('hide');
                 $('#myModalSave').modal();
             }
 
             $('#btnSave').click(function () {
-                //Validation/
+                clearValidation();
+                if ($('#dropdownAbsenceType').val() == null || $('#dropdownAbsenceType').val() == "" || $('#dropdownAbsenceType').val() == "0") {
+                    showValidation('Absence type is required.');
+                    return;
+                }
                 if ($('#txtStart').val().trim() == "") {
-                    alert('Start date required');
+                    showValidation('Start date required.');
+                    return;
+                }
+                if ($('#txtEnd').val().trim() == "") {
+                    $('#txtEnd').val($('#txtStart').val().trim());
+                }
+                var startMoment = moment($('#txtStart').val().trim(), 'YYYY-MM-DD', true);
+                var endMoment = moment($('#txtEnd').val().trim(), 'YYYY-MM-DD', true);
+                if (!startMoment.isValid() || !endMoment.isValid()) {
+                    showValidation('Please enter valid dates.');
+                    return;
+                }
+                if (endMoment.isBefore(startMoment, 'day')) {
+                    showValidation('End date must be on or after the start date.');
                     return;
                 }
                 var data = {
@@ -277,15 +296,27 @@
                     url: '/Absences/SaveAbsenceAsync',
                     data: data,
                     success: function (data) {
+                        if (data.status === "overlap" || data.status === "error") {
+                            showValidation(data.message || 'Unable to save absence.');
+                            return;
+                        }
                         if (data.status) {
                             FetchEventAndRenderCalendar();
                             $('#myModalSave').modal('hide');
                         }
                     },
                     error: function () {
-                        alert('Failed');
+                        showValidation('Failed to save absence.');
                     }
                 })
+            }
+
+            function showValidation(message) {
+                $('#absenceValidation').text(message).show();
+            }
+
+            function clearValidation() {
+                $('#absenceValidation').hide().text('');
             }
         })
     </script>
