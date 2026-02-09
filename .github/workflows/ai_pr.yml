@@ -16,14 +16,12 @@ permissions:
 jobs:
   ai:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
       - name: Debug inputs
-        run: |
-          echo "issue_number='${{ github.event.inputs.issue_number }}'"
+        run: echo "issue_number='${{ github.event.inputs.issue_number }}'"
 
       - name: Get issue
         id: issue
@@ -36,8 +34,6 @@ jobs:
               return;
             }
 
-            core.info(`Fetching issue #${issue_number} from ${context.repo.owner}/${context.repo.repo}`);
-
             const issue = await github.rest.issues.get({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -47,42 +43,21 @@ jobs:
             core.setOutput("title", issue.data.title || "");
             core.setOutput("body", issue.data.body || "");
 
-      # (Opcionalno) setup node ako ti treba (codex-action obično ne mora, ali ne smeta)
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
       - name: Run Codex
         uses: openai/codex-action@v1
-        env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         with:
-          # Codex dobija prompt iz issue-a
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          working-directory: .
           prompt: |
             Title: ${{ steps.issue.outputs.title }}
 
             Body:
             ${{ steps.issue.outputs.body }}
 
-          # radi izmene u repo-u (root)
-          path: "."
-
-      - name: Commit changes
-        run: |
-          git config user.name "ai-bot"
-          git config user.email "ai@bot.com"
-          git checkout -b ai-${{ github.run_id }}
-          git add .
-          # ako nema promena, nemoj da puca job
-          git diff --cached --quiet && echo "No changes to commit" && exit 0
-          git commit -m "AI changes (issue #${{ github.event.inputs.issue_number }})"
-          git push origin HEAD
-
       - name: Create PR
-        if: success()
         uses: peter-evans/create-pull-request@v6
         with:
+          commit-message: "AI changes (issue #${{ github.event.inputs.issue_number }})"
           branch: ai-${{ github.run_id }}
           title: "AI PR (issue #${{ github.event.inputs.issue_number }})"
           body: |
